@@ -34,7 +34,9 @@ class BuilderWindow(Gtk.ApplicationWindow):
         root.set_margin_bottom(26)
         root.set_margin_start(30)
         root.set_margin_end(30)
-        self.set_child(root)
+        page = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        page.set_child(root)
+        self.set_child(page)
 
         heading = Gtk.Label(label="Build the Modrinth App for Linux")
         heading.add_css_class("title-1")
@@ -120,6 +122,18 @@ class BuilderWindow(Gtk.ApplicationWindow):
         self.cancel_button.set_visible(False)
         self.cancel_button.connect("clicked", self.on_cancel)
         buttons.append(self.cancel_button)
+
+        root.append(Gtk.Separator())
+        extras_heading = Gtk.Label(label="Extras", xalign=0)
+        extras_heading.add_css_class("title-3")
+        root.append(extras_heading)
+
+        self_hosting = Gtk.Label(
+            label="Self-hosted servers · Planned",
+            xalign=0,
+        )
+        self_hosting.add_css_class("heading")
+        root.append(self_hosting)
 
         package_separator = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
         root.append(package_separator)
