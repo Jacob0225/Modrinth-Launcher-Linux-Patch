@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Modrinth Linux Builder
+Comment=Build the latest stable Modrinth App with Chromium on Linux
+Exec=modrinth-linux-builder
+Icon=system-software-update
+Terminal=false
+Categories=Utility;
+StartupNotify=true
