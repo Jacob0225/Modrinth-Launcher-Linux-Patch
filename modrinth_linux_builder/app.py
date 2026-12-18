@@ -11,12 +11,15 @@ from gi.repository import GLib, Gtk  # noqa: E402
 
 from .core import BuildCancelled, BuilderError, LinuxBuilder, Release
 
+BUILDER_ID = "dev.jacob.ModrinthLinuxBuilder"
+
 
 class BuilderWindow(Gtk.ApplicationWindow):
     PACKAGE_MODES = ("desktop", "appimage")
 
     def __init__(self, application: Gtk.Application, builder: LinuxBuilder) -> None:
         super().__init__(application=application, title="Modrinth Linux Builder")
+        self.set_icon_name(BUILDER_ID)
         self.builder = builder
         self.release: Release | None = None
         self.set_default_size(760, 690)
@@ -384,13 +387,16 @@ class BuilderWindow(Gtk.ApplicationWindow):
 
 class BuilderApplication(Gtk.Application):
     def __init__(self, builder: LinuxBuilder) -> None:
-        super().__init__(application_id="dev.jacob.ModrinthLinuxBuilder")
+        super().__init__(application_id=BUILDER_ID)
         self.builder = builder
 
     def do_activate(self) -> None:
         window = self.props.active_window
         if window is None:
             window = BuilderWindow(self, self.builder)
+            Gtk.IconTheme.get_for_display(window.get_display()).add_search_path(
+                str(self.builder.patch_file.parent.parent)
+            )
         window.present()
 
 

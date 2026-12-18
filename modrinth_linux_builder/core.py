@@ -113,7 +113,8 @@ def required_node_version(package_file: Path) -> str:
 class LinuxBuilder:
     def __init__(self, patch_file: Path, data_dir: Path | None = None) -> None:
         self.patch_file = patch_file.resolve()
-        self.entry_point = self.patch_file.parent.parent / "run.py"
+        appimage = os.environ.get("APPIMAGE")
+        self.entry_point = Path(appimage) if appimage else self.patch_file.parent.parent / "run.py"
         self.data_dir = (data_dir or default_data_dir()).resolve()
         self.sources_dir = self.data_dir / "sources"
         self.logs_dir = self.data_dir / "logs"
@@ -311,7 +312,12 @@ class LinuxBuilder:
 
             if destination.exists():
                 raise BuilderError(f"A build directory already exists at {destination}.")
-            staging.rename(destination)
+            on_status("Saving the launcher and discarding build files")
+            staged = InstalledBuild(release.tag, staging, staged_binary, digest)
+            with tempfile.TemporaryDirectory(dir=self.sources_dir) as directory:
+                payload = Path(directory) / "payload"
+                self._store_runtime(staged, payload, logged)
+                payload.rename(destination)
             installed = InstalledBuild(release.tag, destination, binary, digest)
             self._activate_build(installed, on_status, logged)
             try:
@@ -573,6 +579,31 @@ class LinuxBuilder:
                 shutil.rmtree(app_dir, ignore_errors=True)
             squashfs.unlink(missing_ok=True)
             temporary_output.unlink(missing_ok=True)
+
+    def _store_runtime(
+        self, build: InstalledBuild, destination: Path, on_log: LogCallback
+    ) -> None:
+        release_dir = destination / "target/release"
+        self._copy_runtime_payload(build, release_dir)
+        icon = self._icon_source(build)
+        stored_icon = destination / icon.relative_to(build.source_dir)
+        stored_icon.parent.mkdir(parents=True)
+        shutil.copy2(icon, stored_icon)
+        strip = shutil.which("strip")
+        if strip:
+            library = release_dir / "libcef.so"
+            compact = release_dir / "libcef.stripped"
+            try:
+                self._run([strip, "--strip-debug", "-o", str(compact), str(library)], release_dir, on_log)
+                if compact.stat().st_size < library.stat().st_size:
+                    compact.chmod(library.stat().st_mode & 0o777)
+                    compact.replace(library)
+            except BuildCancelled:
+                raise
+            except (BuilderError, OSError) as error:
+                on_log(f"Keeping the original Chromium library: {error}")
+            finally:
+                compact.unlink(missing_ok=True)
 
     def _copy_runtime_payload(self, build: InstalledBuild, destination: Path) -> None:
         source = build.binary.parent

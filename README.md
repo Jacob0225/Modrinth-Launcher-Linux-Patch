@@ -41,10 +41,18 @@ Failed builds leave the current launcher available. Successful builds refresh th
 desktop shortcut and keep prior builds under **Launch backup**. The estimate
 uses the last successful build time on this machine.
 
+New backups store only the executable, Chromium runtime, and launcher icon.
+The source checkout and intermediate build files are discarded after the
+runtime is saved. If `strip` is available, the builder removes Chromium's
+debug sections from its saved copy to reduce disk usage further.
+
 ## Builder packages
 
 Run `sh package-builder.sh "$PWD/dist" deb` or
-`sh package-builder.sh "$PWD/dist" flatpak` from this directory. The Flatpak
+`sh package-builder.sh "$PWD/dist" flatpak` from this directory. For an AppImage,
+set `APPIMAGE_RUNTIME` to the path of the Type 2 runtime for your architecture
+and use the `appimage` target. Packaging uses ImageMagick to size the icon.
+The AppImage uses the host's Python, GTK 4 and PyGObject. The Flatpak
 uses the Freedesktop 25.08 runtime and permission to launch the builder on the host
 with `flatpak-spawn --host`. Both packages need the normal host build tools and
 GTK 4/PyGObject. They package the builder itself.
