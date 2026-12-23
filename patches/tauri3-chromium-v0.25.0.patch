@@ -2990,6 +2990,84 @@ index 68959ac..2392a03 100644
  				})
  				markAppUpdatePopupShown(latestVersion)
  			}
+diff --git a/apps/app-frontend/src/components/ui/ErrorModal.vue b/apps/app-frontend/src/components/ui/ErrorModal.vue
+index 565696b..d68f202 100644
+--- a/apps/app-frontend/src/components/ui/ErrorModal.vue
++++ b/apps/app-frontend/src/components/ui/ErrorModal.vue
+@@ -12,7 +12,6 @@ import {
+ } from '@modrinth/assets'
+ import {
+ 	Button,
+-	ButtonLink,
+ 	Collapsible,
+ 	defineMessages,
+ 	injectNotificationManager,
+@@ -29,6 +28,7 @@ import { install_existing_instance } from '@/helpers/install'
+ import { cancel_directory_change } from '@/helpers/settings.ts'
+ import { showAppDbBackupsFolder } from '@/helpers/utils.js'
+ import { openExternalUrl } from '@/platform/external-links'
++import { openSupportWithWarning } from '@/platform/support'
+ import { useCopyAsPaste } from '@/shared/composables/use-copy-as-paste'
+ 
+ const { handleError } = injectNotificationManager()
+@@ -309,16 +309,16 @@ async function inspectDebugInfo(text) {
+ 					<div class="w-full h-[1px] bg-surface-5 mb-3"></div>
+ 					<p>
+ 						If nothing is working and you need help, visit
+-						<a :href="supportLink">our support page</a>
++						<a :href="supportLink" @click.prevent="openSupportWithWarning(supportLink).catch(handleError)">our support page</a>
+ 						and start a chat using the widget in the bottom right and we will be more than happy to
+ 						assist! Make sure to provide the following debug information to the agent:
+ 					</p>
+ 				</template>
+ 			</MarkdownBody>
+ 			<div class="flex items-center gap-2">
+-				<ButtonLink :href="supportLink" @click="errorModal.hide()"
+-					><ChatIcon /> Get support</ButtonLink
+-				>
++				<Button @click="openSupportWithWarning(supportLink).catch(handleError)">
++					<ChatIcon /> Get support
++				</Button>
+ 				<Button v-if="closable" @click="errorModal.hide()"><XIcon /> Close</Button>
+ 			</div>
+ 			<template v-if="hasDebugInfo">
+diff --git a/apps/app-frontend/src/components/ui/shared-instances/shared-instance-install-modal/index.vue b/apps/app-frontend/src/components/ui/shared-instances/shared-instance-install-modal/index.vue
+index def5189..f67d516 100644
+--- a/apps/app-frontend/src/components/ui/shared-instances/shared-instance-install-modal/index.vue
++++ b/apps/app-frontend/src/components/ui/shared-instances/shared-instance-install-modal/index.vue
+@@ -36,17 +36,19 @@
+ 						<li>
+ 							<IntlFormatted :message-id="messages.supportAndBugReports">
+ 								<template #support-link="{ children }">
+-									<AutoLink class="text-link hover:underline" to="https://support.modrinth.com">
++									<a class="text-link hover:underline" href="https://support.modrinth.com"
++										@click.prevent="openSupportWithWarning('https://support.modrinth.com').catch(handleError)">
+ 										<component :is="() => children" />
+-									</AutoLink>
++									</a>
+ 								</template>
+ 								<template #github-link="{ children }">
+-									<AutoLink
++									<a
+ 										class="text-link hover:underline"
+-										to="https://github.com/modrinth/code/issues"
++										href="https://github.com/modrinth/code/issues"
++										@click.prevent="openSupportWithWarning('https://github.com/modrinth/code/issues').catch(handleError)"
+ 									>
+ 										<component :is="() => children" />
+-									</AutoLink>
++									</a>
+ 								</template>
+ 							</IntlFormatted>
+ 						</li>
+@@ -331,6 +333,7 @@ import { toError } from '@/helpers/errors'
+ import type { SharedInstanceInstallPreview } from '@/helpers/install'
+ import { create_report } from '@/helpers/reports'
+ import { block_user } from '@/helpers/users'
++import { openSupportWithWarning } from '@/platform/support'
+ 
+ import SharedInstanceInstallSummary from './shared-instance-install-summary.vue'
+ import { useSharedInstancePreviewContent } from './use-shared-instance-preview-content'
 diff --git a/apps/app-frontend/src/features/library/pages/library-page/components/InstanceCardView.vue b/apps/app-frontend/src/features/library/pages/library-page/components/InstanceCardView.vue
 index 49a8d60..bbb541d 100644
 --- a/apps/app-frontend/src/features/library/pages/library-page/components/InstanceCardView.vue
@@ -3033,6 +3111,45 @@ index 49a8d60..bbb541d 100644
  				:tint-by="instance.id"
  				alt=""
  				no-shadow
+diff --git a/apps/app-frontend/src/features/settings/system/troubleshooting-settings.vue b/apps/app-frontend/src/features/settings/system/troubleshooting-settings.vue
+index e969dec..5e19e21 100644
+--- a/apps/app-frontend/src/features/settings/system/troubleshooting-settings.vue
++++ b/apps/app-frontend/src/features/settings/system/troubleshooting-settings.vue
+@@ -17,7 +17,7 @@ import {
+ 	useVIntl,
+ } from '@modrinth/ui'
+ import { useMutation, useQueryClient } from '@tanstack/vue-query'
+-import { openUrl } from '@tauri-apps/plugin-opener'
++import { openSupportWithWarning } from '@/platform/support'
+ import { computed, ref } from 'vue'
+ 
+ import ConfirmModalWrapper from '@/components/ui/modal/ConfirmModalWrapper.vue'
+@@ -180,7 +180,7 @@ async function handleExportDebugInfo() {
+ }
+ 
+ function openSupport() {
+-	openUrl('https://support.modrinth.com')
++	void openSupportWithWarning('https://support.modrinth.com').catch(handleError)
+ }
+ 
+ async function handleCopyAdDetails() {
+diff --git a/apps/app-frontend/src/platform/support.ts b/apps/app-frontend/src/platform/support.ts
+new file mode 100644
+index 0000000..d03ce1a
+--- /dev/null
++++ b/apps/app-frontend/src/platform/support.ts
+@@ -0,0 +1,11 @@
++import { confirm } from '@tauri-apps/plugin-dialog'
++
++import { openExternalUrl } from '@/platform/external-links'
++
++export async function openSupportWithWarning(url: string) {
++	const proceed = await confirm(
++		'This is an unofficial launcher build and it may have bugs. Try the same steps in the standard Modrinth launcher first. Please contact Modrinth Support only if the issue also happens there.',
++		{ title: 'Before contacting Modrinth Support', kind: 'warning' },
++	)
++	if (proceed) await openExternalUrl(url)
++}
 diff --git a/apps/app/Cargo.toml b/apps/app/Cargo.toml
 index 1b6162b..0a83a72 100644
 --- a/apps/app/Cargo.toml
@@ -3821,6 +3938,33 @@ index f6f9932..3449a8b 100644
  tempfile = { workspace = true }
  thiserror = { workspace = true }
  tokio = { workspace = true, features = [
+diff --git a/packages/app-lib/src/launcher/hooks.rs b/packages/app-lib/src/launcher/hooks.rs
+index 942e2d0..85417db 100644
+--- a/packages/app-lib/src/launcher/hooks.rs
++++ b/packages/app-lib/src/launcher/hooks.rs
+@@ -109,8 +109,7 @@ pub(crate) fn build_hook_java_args(
+ 
+     if java_version.parsed_version >= 25 {
+         args.push(
+-            "--add-opens=jdk.internal/jdk.internal.misc=ALL-UNNAMED"
+-                .to_string(),
++            "--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED".to_string(),
+         );
+     }
+ 
+diff --git a/packages/app-lib/src/launcher/sandbox.rs b/packages/app-lib/src/launcher/sandbox.rs
+index f3e33df..93aa50d 100644
+--- a/packages/app-lib/src/launcher/sandbox.rs
++++ b/packages/app-lib/src/launcher/sandbox.rs
+@@ -215,7 +215,7 @@ pub(super) fn prepare_command(
+     // Theseus uses internal JDK APIs to support JEP 512 on Java 25+.
+     if input.java.parsed_version >= 25 {
+         jvm_args.push(
+-            "--add-opens=jdk.internal/jdk.internal.misc=ALL-UNNAMED".to_owned(),
++            "--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED".to_owned(),
+         );
+     }
+ 
 diff --git a/packages/assets/index.ts b/packages/assets/index.ts
 index 98fac46..573b54b 100644
 --- a/packages/assets/index.ts
@@ -3834,6 +3978,34 @@ index 98fac46..573b54b 100644
  
  export function getCategoryIcon(categoryName: string): IconComponent | undefined {
  	if (!categoryName) {
+diff --git a/packages/modrinth-sandbox/src/backend/linux/bubblewrap.rs b/packages/modrinth-sandbox/src/backend/linux/bubblewrap.rs
+index f343b09..cf7c518 100644
+--- a/packages/modrinth-sandbox/src/backend/linux/bubblewrap.rs
++++ b/packages/modrinth-sandbox/src/backend/linux/bubblewrap.rs
+@@ -386,6 +386,23 @@ fn spawn(
+         builder.bind_if_exists(BindBehaviour::FollowRead, Path::new(*file_ro));
+     }
+ 
++    // Debian OpenJDK keeps the targets of its JDK configuration symlinks in /etc.
++    if let Ok(entries) = std::fs::read_dir("/etc") {
++        for entry in entries.flatten() {
++            let name = entry.file_name();
++            let version = name.to_str().and_then(|name| {
++                name.strip_prefix("java-")?.strip_suffix("-openjdk")
++            });
++            if version.is_some_and(|version| {
++                !version.is_empty()
++                    && version.bytes().all(|byte| byte.is_ascii_digit())
++            }) {
++                builder
++                    .bind_if_exists(BindBehaviour::FollowRead, &entry.path());
++            }
++        }
++    }
++
+     // Bind everything in $PATH
+     if let Some(path) = std::env::var_os("PATH") {
+         let home = directories.home_dir();
 diff --git a/packages/ui/src/components/skin/SkinPreviewRendererImpl.vue b/packages/ui/src/components/skin/SkinPreviewRendererImpl.vue
 index 2656dab..45701f7 100644
 --- a/packages/ui/src/components/skin/SkinPreviewRendererImpl.vue

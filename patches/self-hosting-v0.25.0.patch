@@ -1,0 +1,453 @@
+diff --git a/apps/app-frontend/src/App.vue b/apps/app-frontend/src/App.vue
+index 2392a03..96809da 100644
+--- a/apps/app-frontend/src/App.vue
++++ b/apps/app-frontend/src/App.vue
+@@ -105,7 +105,6 @@ import { isDarkTheme, useTheme } from '@/composables/use-theme.ts'
+ import { config } from '@/config'
+ import { useBrowseRoutePrefetch } from '@/features/browse/use-browse-route-prefetch'
+ import ServerPlayHandler from '@/features/hosting/play-handler.vue'
+-import { prefetchHostingData } from '@/features/hosting/prefetch'
+ import InstanceActionModals from '@/features/instances/instance-actions/instance-action-modals.vue'
+ import {
+ 	createInstanceLaunchState,
+@@ -873,20 +872,6 @@ const handleClose = async () => {
+ 
+ const queryClient = useQueryClient()
+ 
+-watch(
+-	() => stateInitialized.value && credentials.value?.session,
+-	(session) => {
+-		if (!session) return
+-
+-		void prefetchHostingData(
+-			queryClient,
+-			tauriApiClient,
+-			iconCache,
+-			() => credentials.value?.session === session,
+-		)
+-	},
+-)
+-
+ const error = useError()
+ const errorModal = ref()
+ const minecraftAuthErrorModal = ref()
+diff --git a/apps/app-frontend/src/platform/adapters/hosting/servers-page.vue b/apps/app-frontend/src/platform/adapters/hosting/servers-page.vue
+index 2d7fcad..000fdc5 100644
+--- a/apps/app-frontend/src/platform/adapters/hosting/servers-page.vue
++++ b/apps/app-frontend/src/platform/adapters/hosting/servers-page.vue
+@@ -1,9 +1,11 @@
+ <script setup lang="ts">
+ import type { Labrinth } from '@modrinth/api-client'
+ import { ServerStackIcon } from '@modrinth/assets'
+-import { injectModrinthClient, ServersManagePageIndex } from '@modrinth/ui'
++import { Button, injectModrinthClient, ServersManagePageIndex } from '@modrinth/ui'
+ import { useQuery } from '@tanstack/vue-query'
+-import { computed } from 'vue'
++import { open } from '@tauri-apps/plugin-dialog'
++import { invoke } from '@tauri-apps/api/core'
++import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+ 
+ import { config } from '@/config'
+ import { useRootBreadcrumb } from '@/shared/breadcrumbs'
+@@ -11,6 +13,44 @@ import { useRootBreadcrumb } from '@/shared/breadcrumbs'
+ const stripePublishableKey = (config.stripePublishableKey as string) || ''
+ 
+ const client = injectModrinthClient()
++const local = ref(true)
++const jar = ref(localStorage.getItem('local-server-jar') ?? '')
++const joinAddress = ref(localStorage.getItem('local-server-join-address') ?? '')
++const status = ref({ running: false, lines: [] as string[] })
++const busy = ref(false)
++const error = ref('')
++let timer: ReturnType<typeof setInterval>
++
++watch(jar, (value) => localStorage.setItem('local-server-jar', value))
++watch(joinAddress, (value) => localStorage.setItem('local-server-join-address', value))
++
++async function refresh() {
++	if (!local.value) return
++	try {
++		status.value = await invoke<typeof status.value>('local_server_status')
++	} catch (cause) {
++		error.value = String(cause)
++	}
++}
++
++async function act(action: () => Promise<unknown>) {
++	busy.value = true
++	error.value = ''
++	try {
++		await action()
++		await refresh()
++	} catch (cause) {
++		error.value = String(cause)
++	} finally {
++		busy.value = false
++	}
++}
++
++onMounted(() => {
++	void refresh()
++	timer = setInterval(refresh, 1000)
++})
++onUnmounted(() => clearInterval(timer))
+ 
+ useRootBreadcrumb({
+ 	slot: 'root',
+@@ -22,6 +62,7 @@ useRootBreadcrumb({
+ 
+ const { data: products } = useQuery({
+ 	queryKey: ['billing', 'products'],
++	enabled: computed(() => !local.value),
+ 	queryFn: () => client.labrinth.billing_internal.getProducts(),
+ })
+ 
+@@ -29,7 +70,47 @@ const resolvedProducts = computed<Labrinth.Billing.Internal.Product[]>(() => pro
+ </script>
+ 
+ <template>
++	<div class="flex gap-2 p-4" aria-label="Hosting mode">
++		<Button :aria-pressed="local" @click="local = true">Self-hosted</Button>
++		<Button :aria-pressed="!local" @click="local = false">Modrinth Hosting</Button>
++	</div>
++	<section v-if="local" class="grid gap-4 p-4">
++		<div class="grid gap-3 rounded-xl bg-surface-2 p-4">
++		<h2 class="m-0 text-xl">Local Minecraft server</h2>
++		<p>Download the latest vanilla Java server or choose a JAR from an existing server folder.</p>
++		<div class="flex flex-wrap gap-3">
++			<Button :disabled="busy || status.running" @click="act(async () => {
++				const folder = await open({ directory: true, title: 'Choose a server folder' })
++				if (typeof folder === 'string') jar = await invoke<string>('download_local_server', { folder })
++			})">Download vanilla server</Button>
++			<button type="button" :disabled="busy || status.running" @click="act(async () => {
++				const selected = await open({ filters: [{ name: 'Java archive', extensions: ['jar'] }] })
++				if (typeof selected === 'string') jar = selected
++			})">Choose server JAR</button>
++			<button type="button" :disabled="busy || status.running || !jar"
++				@click="act(() => invoke('start_local_server', { jar }))">Start</button>
++			<button type="button" :disabled="busy || !status.running"
++				@click="act(() => invoke('stop_local_server'))">Stop</button>
++			<span>{{ status.running ? 'Running' : 'Stopped' }}</span>
++		</div>
++		<p v-if="jar" class="break-all">{{ jar }}</p>
++		<p v-if="status.running">Stop the server before quitting the launcher.</p>
++		<label>
++			playit.gg join address (optional)
++			<input v-model.trim="joinAddress" placeholder="Enter your configured tunnel address" />
++		</label>
++		<button v-if="joinAddress" type="button" @click="act(() => navigator.clipboard.writeText(joinAddress))">
++			Copy join address
++		</button>
++		<p v-if="error" role="alert">{{ error }}</p>
++		</div>
++		<div class="grid gap-3 rounded-xl bg-surface-2 p-4">
++		<h3>Console</h3>
++		<pre class="max-h-96 overflow-auto whitespace-pre-wrap">{{ status.lines.join('\n') }}</pre>
++		</div>
++	</section>
+ 	<ServersManagePageIndex
++		v-else
+ 		:stripe-publishable-key="stripePublishableKey"
+ 		:products="resolvedProducts"
+ 	/>
+diff --git a/apps/app/src/local_server.rs b/apps/app/src/local_server.rs
+new file mode 100644
+index 0000000..9a2f00e
+--- /dev/null
++++ b/apps/app/src/local_server.rs
+@@ -0,0 +1,215 @@
++use std::{
++    collections::VecDeque,
++    io::{BufRead, BufReader, Write},
++    path::PathBuf,
++    process::{Child, Command, Stdio},
++    sync::{Arc, Mutex},
++};
++
++#[derive(Default)]
++pub struct LocalServer {
++    child: Mutex<Option<Child>>,
++    log: Arc<Mutex<VecDeque<String>>>,
++}
++
++#[derive(serde::Serialize)]
++pub struct Status {
++    running: bool,
++    lines: Vec<String>,
++}
++
++fn failure(error: impl std::fmt::Display) -> String {
++    error.to_string()
++}
++
++#[tauri::command]
++pub async fn download_local_server(folder: PathBuf) -> Result<String, String> {
++    if !folder.is_absolute() || !folder.is_dir() {
++        return Err("Choose an existing folder for the server.".into());
++    }
++    let target = folder.join("server.jar");
++    if target.exists() {
++        return Err("This folder already contains server.jar.".into());
++    }
++    let client = reqwest::Client::builder()
++        .redirect(reqwest::redirect::Policy::none())
++        .timeout(std::time::Duration::from_secs(120))
++        .build()
++        .map_err(failure)?;
++    let manifest: serde_json::Value = client
++        .get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")
++        .send()
++        .await
++        .map_err(failure)?
++        .error_for_status()
++        .map_err(failure)?
++        .json()
++        .await
++        .map_err(failure)?;
++    let latest = manifest["latest"]["release"]
++        .as_str()
++        .ok_or("Missing latest release.")?;
++    let versions = manifest["versions"]
++        .as_array()
++        .ok_or("Missing version list.")?;
++    let metadata = versions
++        .iter()
++        .find(|item| item["id"].as_str() == Some(latest))
++        .and_then(|item| item["url"].as_str())
++        .ok_or("Missing release metadata.")?;
++    if !metadata.starts_with("https://piston-meta.mojang.com/") {
++        return Err("Unexpected release metadata URL.".into());
++    }
++    let release: serde_json::Value = client
++        .get(metadata)
++        .send()
++        .await
++        .map_err(failure)?
++        .error_for_status()
++        .map_err(failure)?
++        .json()
++        .await
++        .map_err(failure)?;
++    let download = &release["downloads"]["server"];
++    let url = download["url"].as_str().ok_or("Missing server download.")?;
++    let size = download["size"]
++        .as_u64()
++        .filter(|size| *size > 0 && *size <= 256 * 1024 * 1024)
++        .ok_or("Unexpected server download size.")?;
++    if !url.starts_with("https://piston-data.mojang.com/") {
++        return Err("Unexpected server download URL.".into());
++    }
++    let mut response = client
++        .get(url)
++        .send()
++        .await
++        .map_err(failure)?
++        .error_for_status()
++        .map_err(failure)?;
++    let mut file = tempfile::NamedTempFile::new_in(&folder).map_err(failure)?;
++    let mut received = 0;
++    while let Some(chunk) = response.chunk().await.map_err(failure)? {
++        received += chunk.len() as u64;
++        if received > size {
++            return Err("Server download exceeded the expected size.".into());
++        }
++        file.write_all(&chunk).map_err(failure)?;
++    }
++    if received != size {
++        return Err("Incomplete server download.".into());
++    }
++    file.persist_noclobber(&target).map_err(failure)?;
++    Ok(target.to_string_lossy().into_owned())
++}
++
++#[tauri::command]
++pub fn start_local_server(
++    server: tauri::State<'_, LocalServer>,
++    jar: PathBuf,
++) -> Result<(), String> {
++    let mut child = server.child.lock().map_err(failure)?;
++    if let Some(active) = child.as_mut() {
++        if active.try_wait().map_err(failure)?.is_none() {
++            return Err("A local server is already running.".into());
++        }
++    }
++    if !jar.is_absolute()
++        || jar.extension().and_then(|ext| ext.to_str()) != Some("jar")
++    {
++        return Err("Choose an existing Minecraft server JAR.".into());
++    }
++    let jar = jar.canonicalize().map_err(failure)?;
++    let folder = jar.parent().ok_or("Missing server folder.")?;
++    let eula =
++        std::fs::read_to_string(folder.join("eula.txt")).unwrap_or_default();
++    if !eula.lines().any(|line| line.trim() == "eula=true") {
++        return Err("Review the Minecraft EULA and accept it in this server folder before starting.".into());
++    }
++    let mut log = server.log.lock().map_err(failure)?;
++    log.clear();
++    drop(log);
++    let mut process = Command::new("java")
++        .args(["-jar"])
++        .arg(jar.file_name().ok_or("Missing server filename.")?)
++        .arg("nogui")
++        .current_dir(folder)
++        .stdin(Stdio::piped())
++        .stdout(Stdio::piped())
++        .stderr(Stdio::piped())
++        .spawn()
++        .map_err(failure)?;
++    for stream in [
++        process
++            .stdout
++            .take()
++            .map(|pipe| Box::new(pipe) as Box<dyn std::io::Read + Send>),
++        process
++            .stderr
++            .take()
++            .map(|pipe| Box::new(pipe) as Box<dyn std::io::Read + Send>),
++    ]
++    .into_iter()
++    .flatten()
++    {
++        let log = Arc::clone(&server.log);
++        std::thread::spawn(move || {
++            for line in BufReader::new(stream).lines().map_while(Result::ok) {
++                let Ok(mut lines) = log.lock() else { return };
++                if lines.len() >= 200 {
++                    lines.pop_front();
++                }
++                lines.push_back(line.chars().take(4096).collect());
++            }
++        });
++    }
++    *child = Some(process);
++    Ok(())
++}
++
++#[tauri::command]
++pub fn stop_local_server(
++    server: tauri::State<'_, LocalServer>,
++) -> Result<(), String> {
++    let mut child = server.child.lock().map_err(failure)?;
++    let input = child
++        .as_mut()
++        .and_then(|process| process.stdin.as_mut())
++        .ok_or("The server console is unavailable.")?;
++    input.write_all(b"stop\n").map_err(failure)?;
++    input.flush().map_err(failure)
++}
++
++#[tauri::command]
++pub fn local_server_status(
++    server: tauri::State<'_, LocalServer>,
++) -> Result<Status, String> {
++    let mut child = server.child.lock().map_err(failure)?;
++    let running = match child.as_mut() {
++        Some(process) => process.try_wait().map_err(failure)?.is_none(),
++        None => false,
++    };
++    Ok(Status {
++        running,
++        lines: server
++            .log
++            .lock()
++            .map_err(failure)?
++            .iter()
++            .cloned()
++            .collect(),
++    })
++}
++
++impl LocalServer {
++    pub fn running(&self) -> bool {
++        self.child
++            .lock()
++            .ok()
++            .and_then(|mut child| {
++                child
++                    .as_mut()
++                    .map(|process| !matches!(process.try_wait(), Ok(Some(_))))
++            })
++            .unwrap_or(false)
++    }
++}
+diff --git a/apps/app/src/main.rs b/apps/app/src/main.rs
+index 6abe88e..91f1c74 100644
+--- a/apps/app/src/main.rs
++++ b/apps/app/src/main.rs
+@@ -13,6 +13,7 @@ use tauri_plugin_fs::FsExt;
+ use theseus::prelude::*;
+ 
+ mod api;
++mod local_server;
+ 
+ #[cfg(target_os = "linux")]
+ mod native_focus;
+@@ -94,13 +95,21 @@ fn are_updates_enabled() -> bool {
+ #[tauri::command]
+ fn open_linux_builder() -> std::result::Result<(), String> {
+     let launch = |program: &std::ffi::OsStr, args: &[&str]| {
+-        std::process::Command::new(program).args(args).spawn().map(|_| ())
++        std::process::Command::new(program)
++            .args(args)
++            .spawn()
++            .map(|_| ())
+     };
+     if let Some(path) = env::var_os("MODRINTH_LINUX_BUILDER") {
+         return launch(&path, &[]).map_err(|error| error.to_string());
+     }
+     launch("modrinth-linux-builder".as_ref(), &[])
+-        .or_else(|_| launch("flatpak".as_ref(), &["run", "dev.jacob.ModrinthLinuxBuilder"]))
++        .or_else(|_| {
++            launch(
++                "flatpak".as_ref(),
++                &["run", "dev.jacob.ModrinthLinuxBuilder"],
++            )
++        })
+         .map_err(|error| error.to_string())
+ }
+ 
+@@ -194,6 +203,13 @@ fn main() {
+         use cef::{ImplBrowser, ImplBrowserHost};
+ 
+         builder = builder.on_window_event(|window, event| {
++            if window.label() == "main"
++                && let tauri::WindowEvent::CloseRequested { api, .. } = event
++                && window.state::<local_server::LocalServer>().running()
++            {
++                api.prevent_close();
++                return;
++            }
+             if let tauri::WindowEvent::Focused(focused) = event {
+                 let focused = *focused;
+                 for webview in window.webviews() {
+@@ -395,11 +411,16 @@ fn main() {
+         .plugin(api::worlds::init())
+         .manage(PendingUpdateData::default())
+         .manage(RestartAfterPendingUpdate::default())
++        .manage(local_server::LocalServer::default())
+         .invoke_handler(tauri::generate_handler![
+             initialize_state,
+             is_dev,
+             are_updates_enabled,
+             open_linux_builder,
++            local_server::start_local_server,
++            local_server::download_local_server,
++            local_server::stop_local_server,
++            local_server::local_server_status,
+             get_update_size,
+             enqueue_update_for_installation,
+             remove_enqueued_update,
+@@ -415,6 +436,12 @@ fn main() {
+     match app {
+         Ok(app) => {
+             app.run(|app, event| {
++                if let tauri::RunEvent::ExitRequested { api, .. } = &event
++                    && app.state::<local_server::LocalServer>().running()
++                {
++                    api.prevent_exit();
++                    return;
++                }
+                 #[cfg(not(any(feature = "updater", target_os = "macos")))]
+                 let _ = app;
+ 

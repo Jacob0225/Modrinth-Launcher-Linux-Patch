@@ -49,15 +49,22 @@ debug sections from its saved copy to reduce disk usage further.
 ## Builder packages
 
 Run `sh package-builder.sh "$PWD/dist" deb` or
-`sh package-builder.sh "$PWD/dist" flatpak` from this directory. For an AppImage,
-set `APPIMAGE_RUNTIME` to the path of the Type 2 runtime for your architecture
-and use the `appimage` target. Packaging uses ImageMagick to size the icon.
-The AppImage uses the host's Python, GTK 4 and PyGObject. The Flatpak
+`sh package-builder.sh "$PWD/dist" flatpak` from this directory. The Flatpak
 uses the Freedesktop 25.08 runtime and permission to launch the builder on the host
 with `flatpak-spawn --host`. Both packages need the normal host build tools and
 GTK 4/PyGObject. They package the builder itself.
 
-## Installation formats
+## Self-hosted servers (experimental)
+
+For Modrinth App v0.25.0 or v0.25.1, tick **Include self-hosted servers** before building.
+The build appears separately from the standard launcher. In Hosting, choose
+an existing Minecraft Java server JAR from its server folder. The launcher
+uses the system's Java, checks the folder's EULA acceptance, and gives you
+start, stop, and console output. The self-hosted panel uses local server data.
+For remote players, configure a playit.gg tunnel separately and save the
+public address in the panel.
+
+## Launcher installation formats
 
 After a successful build, the application can:
 

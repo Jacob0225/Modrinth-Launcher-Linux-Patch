@@ -128,12 +128,9 @@ class BuilderWindow(Gtk.ApplicationWindow):
         extras_heading.add_css_class("title-3")
         root.append(extras_heading)
 
-        self_hosting = Gtk.Label(
-            label="Self-hosted servers · Planned",
-            xalign=0,
-        )
-        self_hosting.add_css_class("heading")
-        root.append(self_hosting)
+        self.self_hosting = Gtk.CheckButton(label="Include self-hosted servers (experimental)")
+        self.self_hosting.set_sensitive(False)
+        root.append(self.self_hosting)
 
         package_separator = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
         root.append(package_separator)
@@ -201,6 +198,10 @@ class BuilderWindow(Gtk.ApplicationWindow):
             not busy and self.release is not None and self.builder.patch_for(self.release.tag) is not None
         )
         self.backup_button.set_sensitive(not busy and bool(self.backup_builds))
+        self.self_hosting.set_sensitive(
+            not busy and self.release is not None
+            and self.builder.self_hosting_patch(self.release.tag) is not None
+        )
         self.launch_button.set_sensitive(not busy and self.builder.installed_build() is not None)
         self.folder_button.set_sensitive(not busy and self.builder.installed_build() is not None)
         self.package_choice.set_sensitive(not busy and self.builder.installed_build() is not None)
@@ -291,6 +292,7 @@ class BuilderWindow(Gtk.ApplicationWindow):
         if self.release is None:
             return
         release = self.release
+        self_hosting = self.self_hosting.get_active() and self.self_hosting.get_sensitive()
         self.build_started = time.monotonic()
         self.log_buffer.set_text("")
         self._set_busy(True)
@@ -303,7 +305,7 @@ class BuilderWindow(Gtk.ApplicationWindow):
 
         def work() -> None:
             try:
-                self.builder.build(release, status, log)
+                self.builder.build(release, status, log, self_hosting=self_hosting)
                 GLib.idle_add(self._build_finished, None)
             except Exception as error:
                 GLib.idle_add(self._build_finished, error)

@@ -204,12 +204,19 @@ class LinuxBuilder:
         except (OSError, ValueError):
             return None
 
+    def self_hosting_patch(self, tag: str) -> Path | None:
+        if not STABLE_TAG.fullmatch(tag):
+            return None
+        extra = self.patch_file.with_name(f"self-hosting-{tag}.patch")
+        return extra if extra.is_file() else None
+
     def build(
         self,
         release: Release,
         on_status: StatusCallback,
         on_log: LogCallback,
         force: bool = False,
+        self_hosting: bool = False,
     ) -> InstalledBuild:
         problems = self.prerequisites()
         if problems:
@@ -221,6 +228,11 @@ class LinuxBuilder:
             raise BuilderError(f"No compatibility patch for {release.tag}. Your installed build is still available.")
         started = time.monotonic()
         digest = patch_digest(source_patch)
+        extra = self.self_hosting_patch(release.tag) if self_hosting else None
+        if self_hosting:
+            if extra is None:
+                raise BuilderError(f"Self-hosting is unavailable for {release.tag}.")
+            digest = hashlib.sha256((digest + patch_digest(extra)).encode("ascii")).hexdigest()
         build_name = f"{release.tag}-{digest[:10]}"
         destination = self.sources_dir / build_name
         binary = destination / "target" / "release" / "theseus_gui"
@@ -251,6 +263,8 @@ class LinuxBuilder:
             on_status("Applying the Linux Chromium patch")
             try:
                 self._apply_source_patch(staging, source_patch, logged)
+                if extra is not None:
+                    self._apply_source_patch(staging, extra, logged)
             except BuildCancelled:
                 raise
             except BuilderError as error:

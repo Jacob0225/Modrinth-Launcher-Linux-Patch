@@ -8,7 +8,7 @@ output_dir=$(realpath "$output_dir")
 stage=$(mktemp -d)
 trap 'rm -r -- "$stage"' EXIT
 id=dev.jacob.ModrinthLinuxBuilder
-version=1.0.0
+version=1.1.0
 icon="$stage/$id.png"
 convert "$source_dir/$id.png" -resize 256x256 "$icon"
 
@@ -21,7 +21,8 @@ install_payload() {
 }
 
 desktop_entry() {
-    sed 's|^Exec=.*|Exec=modrinth-linux-builder|' "$source_dir/Modrinth Linux Builder.desktop"
+    sed -e 's|^Exec=.*|Exec=modrinth-linux-builder|' \
+        -e "s|^Icon=.*|Icon=$id|" "$source_dir/Modrinth Linux Builder.desktop"
 }
 
 case ${2:-deb} in
